@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import { Prisma } from '@prisma/client';
 import prisma from '../prisma';
 import { authenticateToken, AuthRequest } from '../middleware/auth';
-import { toPremiumView } from '../utils/premium';
+import { getPremiumExpiresAt, toPremiumView } from '../utils/premium';
 import JWT_SECRET from '../utils/jwt';
 
 const router = Router();
@@ -229,6 +229,54 @@ router.get('/me', authenticateToken as any, async (req: AuthRequest, res: Respon
   } catch (error) {
     console.error('Lỗi lấy thông tin cá nhân:', error);
     return res.status(500).json({ error: 'Lỗi server' });
+  }
+});
+
+// POST /api/auth/admin/set-premium - Admin cập nhật gói Premium thủ công
+router.post('/admin/set-premium', async (req: Request, res: Response): Promise<any> => {
+  try {
+    const adminSecret = req.headers['x-admin-secret'];
+    const secret = Array.isArray(adminSecret) ? adminSecret[0] : adminSecret;
+
+    if (!secret || secret !== JWT_SECRET) {
+      return res.status(403).json({ error: 'Không có quyền thực hiện thao tác này.' });
+    }
+
+    const { email, plan } = req.body;
+    const normalizedPlan = typeof plan === 'string' ? plan.trim() : '';
+
+    if (!email || !normalizedPlan) {
+      return res.status(400).json({ error: 'Thiếu email hoặc gói Premium.' });
+    }
+
+    if (!['monthly', 'yearly', 'lifetime'].includes(normalizedPlan)) {
+      return res.status(400).json({ error: 'Gói Premium không hợp lệ.' });
+    }
+
+    const user = await prisma.user.update({
+      where: { email: String(email).trim().toLowerCase() },
+      data: {
+        isPremium: true,
+        premiumPlan: normalizedPlan,
+        premiumExpiresAt: getPremiumExpiresAt(normalizedPlan),
+      },
+      select: {
+        id: true,
+        email: true,
+        isPremium: true,
+        premiumPlan: true,
+        premiumExpiresAt: true,
+      },
+    });
+
+    return res.json({ message: 'Cập nhật Premium thành công.', user });
+  } catch (error: any) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+      return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+    }
+
+    console.error('Lỗi cập nhật Premium thủ công:', error);
+    return res.status(500).json({ error: 'Có lỗi xảy ra khi cập nhật Premium.' });
   }
 });
 
